@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hands-free chat",
+    "description": "Talk with a chat while it works. Press the sound-wave button beside Send: you speak, the voice answers out loud, hands your requests to the chat, keeps talking while the work runs, and tells you how it went. Uses GPT-Live 1.2 through Vercel AI Gateway and needs an AI Gateway API key."
+  }
+}

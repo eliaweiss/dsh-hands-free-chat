@@ -1,0 +1,4 @@
+# dsh-hands-free-chat: one row, which mounts the host half and the client module.
+- insert:
+    - id: hands-free-chat
+      name: 'dsh-hands-free-chat'
