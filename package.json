@@ -1,8 +1,8 @@
 {
   "name": "dsh-hands-free-chat",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "Talk with a DeepSeek Harness chat while it works: a full-duplex voice call (GPT-Live through Vercel AI Gateway) that hands your requests to the chat and tells you how they went.",
+  "description": "Talk with a DeepSeek Harness chat while it works: a full-duplex voice call (GPT-Live through Vercel AI Gateway) that passes your requests to the chat or to subagents and tells you how they went.",
   "license": "MIT",
   "author": "Elia Weiss",
   "type": "module",
@@ -14,7 +14,7 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "session-feed.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": ["index.js", "planner.js", "session-feed.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "CHANGELOG.md", "LICENSE"],
   "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "voice", "hands-free", "full-duplex", "gpt-live"],
   "engines": { "dsh": ">=0.4.0-rc.1 <0.5.0-0" },
   "dsh": {
@@ -30,6 +30,6 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "node --check index.js && node --check session-feed.js && node --check client.js"
+    "check": "node --check index.js && node --check planner.js && node --check session-feed.js && node --check client.js"
   }
 }

@@ -45,11 +45,43 @@ function questionText(rawArguments) {
   } catch { return '' }
 }
 
+const ASKS = name => /ask_?user/i.test(name)
+
+/** What the chat is told instead of getting a question card while the user is on a call. */
+export const ASK_ALOUD = 'No card was shown: the user is on a voice call and answers by speaking. '
+  + 'Write the question and its options in your reply, as short plain text, with nothing after them. Then end your turn and wait for the answer. '
+  + 'Do not choose for the user, and do not use this tool again during the call.'
+const turnedDown = content => textOf(content).includes(ASK_ALOUD.slice(0, 40))
+
+/** Shortens from the middle: what a message asks is usually at its end. */
+const clipMiddle = (text, max) => (text.length > max ? `${text.slice(0, Math.floor(max * 0.4))} … ${text.slice(text.length - Math.floor(max * 0.6))}` : text)
+
+/** What the user answered on screen, each answer beside its question. */
+function answerText(rawArguments, content) {
+  const raw = textOf(content)
+  try {
+    const asked = JSON.parse(rawArguments || '{}').questions || []
+    const answers = JSON.parse(raw).answers
+    return clip(answers.map((answer) => {
+      const said = [...(answer.selected || []), answer.custom].filter(Boolean).map(oneLine).join('; ') || '(skipped)'
+      const question = asked.find(item => item.id === answer.id) || (asked.length === 1 ? asked[0] : undefined)
+      return question === undefined ? said : `"${oneLine(question.question || '')}" Answer: ${said}`
+    }).join('\n'), 900)
+  } catch { return clip(oneLine(raw), 400) }
+}
+
 /** Folds one session's events into call updates. */
 export class SessionFold {
   constructor() {
     this.running = false
     this.pendingText = ''
+    /** What woke this turn: a person, or subagents that settled (their session ids). */
+    this.human = false
+    this.settled = []
+    /** Questions and plans on screen, by tool call. */
+    this.asked = new Map()
+    /** Questions get no card now: the chat writes them instead. */
+    this.cardless = false
   }
 
   /** @returns updates produced by one event, in order. */
@@ -59,7 +91,15 @@ export class SessionFold {
       case 'turn/start':
         this.running = true
         this.pendingText = ''
+        this.human = false
+        this.settled = []
         return [{ kind: 'started' }]
+      case 'user/message': {
+        const source = data.source || {}
+        if (source.kind === 'user') this.human = true
+        else if (source.kind === 'subagent-settled') this.settled.push(source.senderSessionId)
+        return []
+      }
       // Text followed by another step was commentary along the way, not the answer.
       case 'step/start': return this.flushNote()
       case 'assistant/message': {
@@ -69,20 +109,35 @@ export class SessionFold {
       }
       case 'tool/call': {
         const name = String(data.name || 'tool')
-        if (/ask_?user/i.test(name)) return [{ kind: 'needs-user', what: 'question', text: questionText(data.arguments) }]
+        if (ASKS(name) && this.cardless) return []
+        if (ASKS(name) || name === 'exit_plan_mode') this.asked.set(data.callId, { what: ASKS(name) ? 'question' : 'plan', arguments: data.arguments })
+        if (ASKS(name)) return [{ kind: 'needs-user', what: 'question', text: questionText(data.arguments) }]
         if (name === 'exit_plan_mode') return [{ kind: 'needs-user', what: 'plan', text: '' }]
         return [{ kind: 'tool', text: describeTool(name, data.arguments) }]
       }
+      case 'tool/result': {
+        const message = data.message || {}
+        const asked = this.asked.get(message.toolCallId)
+        if (asked === undefined) return []
+        this.asked.delete(message.toolCallId)
+        if (turnedDown(message.content)) return []
+        return [{ kind: 'answered', what: asked.what, text: answerText(asked.arguments, message.content) }]
+      }
       case 'approval/asked':
         return [{ kind: 'needs-user', what: 'approval', text: clip(oneLine([data.toolName, data.reason].filter(Boolean).join(': ')), 400) }]
-      case 'approval/decided': return [{ kind: 'answered', text: String(data.outcome || '') }]
+      case 'approval/decided': return [{ kind: 'answered', what: 'approval', text: String(data.outcome || '') }]
       case 'turn/end': {
         const reason = data.reason || {}
         const text = this.pendingText
         this.running = false
         this.pendingText = ''
+        this.asked.clear()
         const error = reason.kind === 'error' && reason.error ? clip(oneLine(reason.error.message || ''), 300) : ''
-        return [{ kind: 'finished', outcome: reason.kind || 'completed', text, ...(error === '' ? {} : { error }) }]
+        return [{
+          kind: 'finished', outcome: reason.kind || 'completed', text,
+          ...(error === '' ? {} : { error }),
+          ...(this.human || this.settled.length === 0 ? {} : { settled: this.settled }),
+        }]
       }
       default: return []
     }
@@ -97,8 +152,15 @@ export class SessionFold {
 }
 
 /** The last few spoken-size messages of a chat, oldest first, for the start of a call. */
-export function recentMessages(events, { count = 10, perMessage = 700 } = {}) {
+export function recentMessages(events, { count = 10, perMessage = 700, newest = perMessage } = {}) {
   const messages = []
+  // Walking backwards, an answer comes before the question it belongs to.
+  const calls = new Map(events.filter(event => event.type === 'tool/call' && event.data && ASKS(String(event.data.name))).map(event => [event.data.callId, event.data]))
+  // A question that got no card follows as text.
+  for (const event of events) {
+    const message = event.type === 'tool/result' && event.data && event.data.message
+    if (message && calls.has(message.toolCallId) && turnedDown(message.content)) calls.delete(message.toolCallId)
+  }
   for (let i = events.length - 1; i >= 0 && messages.length < count; i--) {
     const event = events[i]
     let role
@@ -111,8 +173,14 @@ export function recentMessages(events, { count = 10, perMessage = 700 } = {}) {
     } else if (event.type === 'assistant/message') {
       role = 'assistant'
       text = textOf(event.data && event.data.message && event.data.message.content)
+    } else if (event.type === 'tool/call' && event.data && calls.has(event.data.callId)) {
+      role = 'assistant'
+      text = `(Question on screen) ${questionText(event.data.arguments)}`
+    } else if (event.type === 'tool/result' && event.data && event.data.message && calls.has(event.data.message.toolCallId)) {
+      role = 'user'
+      text = `(Answered on screen) ${answerText(calls.get(event.data.message.toolCallId).arguments, event.data.message.content)}`
     }
-    if (role !== undefined && text !== '') messages.unshift({ role, text: clip(text, perMessage) })
+    if (role !== undefined && text !== '') messages.unshift({ role, text: clipMiddle(text, messages.length === 0 ? newest : perMessage) })
   }
   return messages
 }

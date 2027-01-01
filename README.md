@@ -3,16 +3,27 @@
 Talk with a DeepSeek Harness (DSH) chat while it works.
 
 Press the sound-wave button beside Send. You speak and a voice answers out loud. When you ask for
-work, it sends your request to the chat as a normal message, keeps talking with you while the
-chat works, and tells you the outcome when it finishes. All the work and its results are written in the
-chat, exactly as if you had typed.
+work, it sends the chat one clear request for what you settled on, not the conversation, keeps talking
+with you while the chat works, and tells you the outcome when it finishes. The orders and results are written in
+the chat.
 
 - **Both at once.** The voice listens while it speaks, and stays live while a task runs.
+- **Checks what it heard.** A second model transcribes the same audio. Before a request is sent the two
+  are compared, and if they disagree about what to do, the voice asks you first. Add names and terms you
+  use under **Options** to help it.
+- **Subagents when you ask.** "Start a subagent to fix the login" runs beside the chat without
+  waiting for it. Several can run at once, and you can correct or stop each one by voice. Without
+  those words, work goes to the chat.
+- **Quick tools.** Web lookups, reading a public page you name, and timers need no agent, so they work
+  while everything else is busy. Anything that needs your files or connected apps goes to the chat.
 - **Add to running work.** "Also make it blue" joins the task that is already running.
-- **Stop by voice.** Saying only "stop" (also in Portuguese or Hebrew) cancels the running task.
+- **Stop by voice.** Saying only "stop" (also in Portuguese or Hebrew) cancels the running
+  work. With several things running, say which one, or "stop everything".
 - **Move around.** The call stays with its chat when you open another one.
-- **Approvals stay on screen.** The voice tells you when the chat needs a permission or an
-  answer, but never gives one for you.
+- **Questions are spoken.** During a call the chat shows no question cards. It writes the question in
+  the chat, the voice asks you, and you answer by speaking.
+- **Approvals stay on screen.** The voice tells you when the chat needs a permission or has a plan
+  to approve, but never approves one for you.
 
 ## Install
 
@@ -35,25 +46,39 @@ environment, that key is used and you are not asked.
 
 ## Cost and privacy
 
-- GPT-Live costs about $0.05 a minute for as long as the call is open, including silence. The
+- GPT-Live costs about $0.05 a minute, and the second transcription about $0.006, for as long as the call is open, including silence. The
   call bar shows the running total, and a call with nothing running hangs up after 10 quiet minutes. The
-  chat's own model is billed as usual.
-- During a call, your microphone audio goes to OpenAI through Vercel. So do the last 10 messages
+  chat's own model and its subagents are billed as usual. Writing orders and lookup answers uses GPT-5.6
+  Luna on the same Vercel key, for a fraction of a cent each.
+- During a call, your microphone audio goes to OpenAI and, for the second transcription, to Google, both
+  through Vercel. Names found in the chat go to Google as a word list. To OpenAI go also the last 10 messages
   of the chat (shortened), short progress notes, and the text of its answers. Code blocks are
-  left out. Sessions ask OpenAI not to store them (`store: false`).
+  left out. The conversation so far also goes to GPT-5.6 Luna, through Vercel, to write each order.
+  Live sessions ask OpenAI not to store them (`store: false`).
 
 ## How it works
 
 | File | Role |
 | --- | --- |
 | `client.js` | The call: microphone and speaker, the GPT-Live connection, handoffs to the chat, the call bar. |
-| `index.js` | Host routes under `/hands-free-chat/api`. Keeps the key, gets a single-use token per call, follows the chat's session log. |
+| `planner.js` | What the planner is told, checks on its orders, and the texts the chat and subagents get. |
+| `index.js` | Host routes under `/hands-free-chat/api`. Keeps the key, gets a single-use token per call, starts, corrects and stops subagents, runs lookups, follows the session logs. |
 | `session-feed.js` | Turns session log events into "started", "doing X", "needs you" and "finished". |
 
+The same microphone audio also goes, at 16 kHz, to `google/gemini-transcribe-live-1`. When its final text
+differs from what GPT-Live heard, GPT-Live is told silently. The call works without it too.
+
 GPT-Live (`openai/gpt-live-1.2`) decides when something is work and raises
-`session.delegation.created`. That event has no words in it, so the plugin waits for the
-transcript to settle and sends what you said since the last handoff. A busy chat is steered; an idle one gets a new
-turn. Results return as `session.commentary.append` (spoken) and progress as
+`session.delegation.created`. That event has no words in it, and GPT-Live cannot write any, so the
+plugin waits for both transcripts to be complete and asks a small text model (`openai/gpt-5.6-luna`) what
+to do. It answers with orders: message the chat or a subagent, start or stop one, look something up, or set a
+timer. It can also answer with a question for you, and then nothing is sent. If that model fails twice, nothing is sent and
+the voice tells you. What both
+transcribers heard, and the order made from it, is kept only on your computer, in
+`~/.dsh/logs/hands-free-chat.jsonl`, to look into misunderstandings.
+
+Subagents are ordinary DSH subagents of the chat, so the chat is told their results and writes them up.
+Results return to the voice as `session.commentary.append` (spoken) and progress as
 `session.thinking.append` (known, not spoken).
 
 ## Develop

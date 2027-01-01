@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Chat mãos-livres",
-    "description": "Converse por voz com um chat enquanto ele trabalha. Aperte o botão de onda sonora ao lado de Enviar: você fala, a voz responde em voz alta, passa seus pedidos para o chat e conta como ficou. Usa o GPT-Live 1.2 pelo Vercel AI Gateway e precisa de uma chave de API do AI Gateway."
+    "description": "Converse por voz com um chat enquanto ele trabalha. Aperte o botão de onda sonora ao lado de Enviar: você fala, a voz responde em voz alta, passa seus pedidos para o chat e conta como ficou. Peça subagentes para fazer várias coisas ao mesmo tempo. Ela também pesquisa na web e cria timers. Usa o GPT-Live 1.2 pelo Vercel AI Gateway e precisa de uma chave de API do AI Gateway."
   }
 }
