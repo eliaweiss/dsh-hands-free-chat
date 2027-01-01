@@ -56,7 +56,7 @@ const numbers = line => line.sent.filter(event => event.type === 'session.input_
   .map(event => new Int16Array(Uint8Array.from(atob(event.audio), c => c.charCodeAt(0)).buffer)[0])
 
 test('after 20 quiet seconds the line closes, the call stays, and nothing more is sent', () => {
-  const { controller, call, first, quiet, frames } = callOn({ running: true })
+  const { controller, call, first, quiet, frames } = callOn()
   quiet(19000)
   controller.tick(call)
   assert.equal(controller.state.phase, 'listening')
@@ -70,6 +70,34 @@ test('after 20 quiet seconds the line closes, the call stays, and nothing more i
   assert.equal(first.sent.length, sent)
   assert.equal(controller.active, true)
   assert.ok(call.recorded.length <= 40)
+})
+
+test('work in the background does not hold the line; its result reopens it', async () => {
+  const { controller, call, quiet, lines, answer } = callOn({ running: true })
+  controller.set({ tasks: [{ id: 't1', title: 'Docs', state: 'running' }] })
+  quiet(20500); controller.tick(call)
+  assert.equal(controller.state.phase, 'paused')
+  controller.onUpdate(call, { kind: 'finished', task: 't1', title: 'Docs', outcome: 'completed', text: 'Written.' })
+  await settle(); answer()
+  assert.match(lines.at(-1).texts('commentary')[0], /"Docs" finished.*Written/)
+  quiet(19000); controller.tick(call)
+  assert.equal(controller.state.phase, 'listening', 'the time starts again')
+})
+
+test('the 20 seconds start when the voice has finished, also after a doubtful sound', () => {
+  const { controller, call, quiet, frames } = callOn()
+  call.waking = 'speech'
+  quiet(60000)
+  controller.onEvent(call, { type: 'session.output_audio.delta', delta: '' })
+  call.audio.queued = 3
+  quiet(60000); frames(1, 0.001) // still to be heard
+  call.audio.queued = 0
+  controller.tick(call)
+  assert.notEqual(controller.state.phase, 'paused')
+  quiet(9000); controller.tick(call)
+  assert.notEqual(controller.state.phase, 'paused')
+  quiet(20500); controller.tick(call)
+  assert.equal(controller.state.phase, 'paused')
 })
 
 test('it does not close while the voice speaks, a request is prepared, or sound waits to be sent', () => {
@@ -136,6 +164,23 @@ test('a false alarm closes again sooner and makes it harder to wake; words make 
   assert.equal(call.strictness, 1)
   call.lastLoud = 0; quiet(9000); controller.tick(call)
   assert.equal(controller.state.phase, 'listening')
+})
+
+test('pausing is on unless turned off; off, the line stays open and hangs up after 10 quiet minutes', async () => {
+  const { controller, call, quiet, answer } = callOn()
+  assert.equal(controller.options.pause, true)
+  controller.pause(call)
+  controller.setOption('pause', false) // during a pause: connects again
+  assert.equal(controller.state.phase, 'waking')
+  await settle(); answer()
+  quiet(9 * 60000); call.lastTalk = Date.now() - 9 * 60000; controller.tick(call)
+  assert.equal(controller.state.phase, 'listening')
+  call.lastTalk = Date.now() - 11 * 60000; controller.tick(call)
+  assert.equal(controller.state.phase, 'ending')
+  assert.equal(call.notice, 'idle-open')
+  const on = callOn()
+  on.call.lastTalk = Date.now() - 11 * 60000; on.controller.tick(on.call)
+  assert.notEqual(on.controller.state.phase, 'ending')
 })
 
 test('muted, nothing wakes it', () => {

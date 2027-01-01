@@ -22,9 +22,11 @@ the chat.
 - **Move around.** The call stays with its chat when you open another one.
 - **Questions are spoken.** During a call the chat shows no question cards. It writes the question in
   the chat, the voice asks you, and you answer by speaking.
-- **Pauses in silence.** After 20 seconds with nobody speaking the connection closes and costs nothing.
+- **Pauses in silence.** When nobody speaks for 20 seconds after the voice has finished, the connection closes
+  and costs nothing, even while work is running.
   Just talk to go on: what you say while it reconnects is kept. It also comes back by itself to tell
-  you a result, a question or a timer. If it does not notice you, press **Resume**.
+  you a result, a question or a timer. If it does not notice you, press **Resume**. Turn pausing off under
+  **Options** to stay connected all the time.
 - **Approvals stay on screen.** The voice tells you when the chat needs a permission or has a plan
   to approve, but never approves one for you.
 
@@ -50,8 +52,8 @@ environment, that key is used and you are not asked.
 ## Cost and privacy
 
 - GPT-Live costs about $0.05 a minute, and the second transcription about $0.006, while connected. Both
-  disconnect when nobody has spoken for 20 seconds. The call bar shows the running total. A call with
-  nothing running hangs up after a quiet hour. The
+  disconnect after 20 seconds without speech, even while work is running. The call bar shows the running total. A call with
+  nothing running hangs up after a quiet hour, or after 10 quiet minutes with pausing turned off. The
   chat's own model and its subagents are billed as usual. Writing orders and lookup answers uses GPT-5.6
   Luna on the same Vercel key, for a fraction of a cent each.
 - While connected, your microphone audio goes to OpenAI and, for the second transcription, to Google, both
