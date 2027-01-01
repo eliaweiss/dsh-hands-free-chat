@@ -106,6 +106,7 @@ test('the key goes to the store and the gateway, never to the page', async (t) =
   assert.deepEqual(hearing.start, { type: 'transcription-stream.start', inputAudioFormat: { type: 'audio/pcm', rate: 16000 }, providerOptions: { google: { customVocabulary: ['deal view'] } } })
   assert.equal((await call('hearing', { sessionId: 'x', words: ['deal view'], plain: true })).value.start.providerOptions, undefined)
   assert.deepEqual((await call('open', { sessionId: 'x' })).value, { version: VERSION, cursor: 0, running: false, messages: [], tasks: [] })
+  assert.deepEqual((await call('recall', { sessionId: 'x' })).value, { running: false, messages: [], tasks: [] })
   assert.equal((await call('toString')).error.code, 'not-found')
 })
 

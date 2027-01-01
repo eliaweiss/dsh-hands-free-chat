@@ -22,6 +22,9 @@ the chat.
 - **Move around.** The call stays with its chat when you open another one.
 - **Questions are spoken.** During a call the chat shows no question cards. It writes the question in
   the chat, the voice asks you, and you answer by speaking.
+- **Pauses in silence.** After 20 seconds with nobody speaking the connection closes and costs nothing.
+  Just talk to go on: what you say while it reconnects is kept. It also comes back by itself to tell
+  you a result, a question or a timer. If it does not notice you, press **Resume**.
 - **Approvals stay on screen.** The voice tells you when the chat needs a permission or has a plan
   to approve, but never approves one for you.
 
@@ -46,14 +49,17 @@ environment, that key is used and you are not asked.
 
 ## Cost and privacy
 
-- GPT-Live costs about $0.05 a minute, and the second transcription about $0.006, for as long as the call is open, including silence. The
-  call bar shows the running total, and a call with nothing running hangs up after 10 quiet minutes. The
+- GPT-Live costs about $0.05 a minute, and the second transcription about $0.006, while connected. Both
+  disconnect when nobody has spoken for 20 seconds. The call bar shows the running total. A call with
+  nothing running hangs up after a quiet hour. The
   chat's own model and its subagents are billed as usual. Writing orders and lookup answers uses GPT-5.6
   Luna on the same Vercel key, for a fraction of a cent each.
-- During a call, your microphone audio goes to OpenAI and, for the second transcription, to Google, both
+- While connected, your microphone audio goes to OpenAI and, for the second transcription, to Google, both
   through Vercel. Names found in the chat go to Google as a word list. To OpenAI go also the last 10 messages
   of the chat (shortened), short progress notes, and the text of its answers. Code blocks are
   left out. The conversation so far also goes to GPT-5.6 Luna, through Vercel, to write each order.
+  While paused, the microphone is only checked for loudness on your computer. When you speak, the
+  last second or so before it noticed is sent too. After a pause, OpenAI also gets the recent spoken conversation again.
   Live sessions ask OpenAI not to store them (`store: false`).
 
 ## How it works

@@ -1,0 +1,258 @@
+/** The line closes in silence and opens again: for speech, for news, and not for noise. */
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import { loadClient } from './load-client.js'
+
+const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+
+const controllers = []
+// A call left open would go on dialling and keep the process alive.
+afterEach(() => { for (const controller of controllers.splice(0)) controller.dispose() })
+
+/** A call with its own page, so that no test sees another's lines or requests. */
+function callOn({ running = false, hearing = false } = {}) {
+  const host = { token: { url: 'ws://voice', token: 't', model: 'm' }, recall: { running, messages: [{ role: 'user', text: 'typed earlier' }], tasks: [] } }
+  const asked = []
+  const lines = []
+  class Line extends EventTarget {
+    constructor(url) { super(); Object.assign(this, { url, readyState: 0, sent: [] }); lines.push(this) }
+    send(data) { this.sent.push(typeof data === 'string' ? JSON.parse(data) : data) }
+    open() { this.readyState = 1; this.dispatchEvent(new Event('open')) }
+    say(event) { this.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify(event) })) }
+    close() { if (this.readyState !== 3) { this.readyState = 3; this.dispatchEvent(new Event('close')) } }
+    texts(type) { return this.sent.filter(event => event.type === `session.${type}.append`).map(event => event.content) }
+  }
+  Line.OPEN = 1
+  const plugin = loadClient({
+    WebSocket: Line,
+    console: { info() {}, warn() {} },
+    fetch: async (url, { body }) => {
+      const method = url.split('/').pop()
+      asked.push({ method, body: JSON.parse(body) })
+      const value = host[method]
+      return { status: 200, json: async () => (value instanceof Error ? { ok: false, error: { code: 'x', message: value.message } } : { ok: true, value }) }
+    },
+  })
+  const { CallController, lineState, Transcript, Hearing } = plugin.internals
+  const controller = new CallController(() => ({}))
+  controllers.push(controller)
+  const first = new Line('ws://first')
+  first.readyState = 1
+  const call = {
+    sessionId: 's1', transcript: new Transcript(), started: true, mic: true, live: true, chat: { messages: [], running, tasks: [] }, delegations: [], taskDelegations: new Map(),
+    progress: [], progressAt: Date.now(), abort: new AbortController(), recorded: [], spoke: false, lastFrame: 0, lastTalk: Date.now(), heard: '', lastInput: 0, lastOutput: 0, timers: [],
+    ...lineState(), startedAt: Date.now(), connectedAt: Date.now(), socket: first, audio: { queued: 0, blips: 0, blip() { this.blips++ }, close() {}, play() {}, flush() {} },
+  }
+  controller.call = call
+  controller.set({ phase: 'listening', sessionId: 's1', running })
+  let n = 0
+  const frames = (count, level) => { for (let i = 0; i < count; i++) controller.onFrame(call, new Int16Array([++n]).buffer, level) }
+  const quiet = (ms) => { call.lastVoice = Date.now() - ms }
+  /** The newest line answers. */
+  const answer = () => { lines.at(-1).open(); lines.at(-1).say({ type: 'session.started' }) }
+  return { controller, call, first, lines, host, asked, frames, quiet, answer, Hearing }
+}
+const numbers = line => line.sent.filter(event => event.type === 'session.input_audio.append')
+  .map(event => new Int16Array(Uint8Array.from(atob(event.audio), c => c.charCodeAt(0)).buffer)[0])
+
+test('after 20 quiet seconds the line closes, the call stays, and nothing more is sent', () => {
+  const { controller, call, first, quiet, frames } = callOn({ running: true })
+  quiet(19000)
+  controller.tick(call)
+  assert.equal(controller.state.phase, 'listening')
+  quiet(20500)
+  controller.tick(call)
+  assert.equal(controller.state.phase, 'paused')
+  assert.equal(first.sent.at(-1).type, 'session.close')
+  assert.equal(first.readyState, 3)
+  const sent = first.sent.length
+  frames(200, 0.002)
+  assert.equal(first.sent.length, sent)
+  assert.equal(controller.active, true)
+  assert.ok(call.recorded.length <= 40)
+})
+
+test('it does not close while the voice speaks, a request is prepared, or sound waits to be sent', () => {
+  const { controller, call, quiet } = callOn()
+  const stays = (why) => { quiet(60000); controller.tick(call); assert.equal(controller.state.phase, 'listening', why) }
+  call.audio.queued = 1; stays('speaking'); call.audio.queued = 0
+  call.handling = 1; stays('preparing'); call.handling = 0
+  call.recorded.push(new ArrayBuffer(2)); stays('unsent'); call.recorded = []
+  quiet(21000); call.lastLoud = Date.now(); controller.tick(call)
+  assert.equal(controller.state.phase, 'listening', 'someone may have just begun')
+  quiet(26000); controller.tick(call)
+  assert.equal(controller.state.phase, 'paused', 'lasting noise does not hold it open')
+})
+
+test('speech reopens it, and every word from the first sound on is sent in order', async () => {
+  const { controller, call, lines, asked, frames, answer } = callOn()
+  call.transcript.add('user', 'Shall we use blue')
+  controller.pause(call)
+  frames(100, 0.002) // 1-100
+  frames(30, 0.08) // speech: 101-130
+  assert.equal(controller.state.phase, 'waking')
+  await settle()
+  assert.deepEqual(asked.map(({ method }) => method).sort(), ['recall', 'token'])
+  frames(20, 0.08) // goes on while it connects: -150
+  answer()
+  assert.equal(controller.state.phase, 'listening')
+  frames(80, 0.08) // -230
+  const order = numbers(lines.at(-1))
+  assert.ok(order[0] <= 90, `starts at ${order[0]}, before the first sound`)
+  assert.deepEqual(order, Array.from({ length: 230 - order[0] + 1 }, (_, i) => i + order[0]))
+  const known = lines.at(-1).texts('thinking').join('\n')
+  assert.match(known, /User: typed earlier/)
+  assert.match(known, /User: Shall we use blue/)
+  assert.match(known, /Do not greet/)
+  assert.equal(call.audio.blips, 0, 'no beep over the user')
+  call.transcript.add('user', 'And bigger')
+  assert.equal(call.transcript.take().text, 'Shall we use blue\nAnd bigger', 'nothing unsent is forgotten')
+})
+
+test('a click, a cough-length knock and a steady fan leave it closed', () => {
+  const { controller, call, frames, asked } = callOn()
+  controller.pause(call)
+  for (let i = 0; i < 20; i++) { frames(4, 0.3); frames(30, 0.002) }
+  assert.equal(controller.state.phase, 'paused')
+  call.floor = 0.02 // learnt while the line was open
+  frames(500, 0.03)
+  assert.equal(controller.state.phase, 'paused')
+  assert.equal(asked.length, 0)
+})
+
+test('a false alarm closes again sooner and makes it harder to wake; words make it normal again', async () => {
+  const { controller, call, frames, quiet, answer, lines } = callOn()
+  controller.pause(call)
+  frames(10, 0.02)
+  await settle(); answer(); frames(40, 0.002)
+  call.lastLoud = 0; quiet(8500); controller.tick(call)
+  assert.equal(controller.state.phase, 'paused')
+  assert.equal(call.strictness, 2)
+  frames(50, 0.015)
+  assert.equal(controller.state.phase, 'paused')
+  frames(10, 0.1)
+  await settle(); answer(); frames(40, 0.002)
+  lines.at(-1).say({ type: 'session.input_transcript.delta', delta: 'Hello' })
+  assert.equal(call.strictness, 1)
+  call.lastLoud = 0; quiet(9000); controller.tick(call)
+  assert.equal(controller.state.phase, 'listening')
+})
+
+test('muted, nothing wakes it', () => {
+  const { controller, call, frames } = callOn()
+  controller.pause(call)
+  controller.toggleMute()
+  frames(100, 0.2)
+  assert.equal(controller.state.phase, 'paused')
+})
+
+test('news reopens it and is said, without the ids of the old line', async () => {
+  const { controller, call, lines, answer } = callOn({ running: true })
+  call.delegations.push('old'); call.taskDelegations.set('t1', 'old')
+  controller.pause(call)
+  controller.onUpdate(call, { kind: 'tool', text: 'bash: npm test' })
+  controller.onUpdate(call, { kind: 'answered', what: 'question', text: 'yes' })
+  assert.equal(controller.state.phase, 'paused', 'progress is no reason to speak')
+  controller.onUpdate(call, { kind: 'finished', outcome: 'completed', text: 'All tests pass.' })
+  controller.onUpdate(call, { kind: 'finished', task: 't1', title: 'Docs', outcome: 'completed', text: 'Written.' })
+  assert.equal(controller.state.phase, 'waking')
+  await settle(); answer()
+  const said = lines.at(-1).sent.filter(event => event.type === 'session.commentary.append')
+  assert.equal(said.length, 2)
+  assert.match(said[0].content, /All tests pass/)
+  assert.ok(lines.at(-1).sent.every(event => event.delegation_id == null))
+  assert.match(lines.at(-1).texts('thinking').join('\n'), /got the user's answer/)
+})
+
+test('a timer reopens it', async () => {
+  const { controller, call, lines, answer } = callOn()
+  controller.startTimer('s1', { seconds: 0.02, title: 'Tea' })
+  controller.pause(call)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  answer()
+  assert.match(lines.at(-1).texts('commentary')[0], /timer is up.*Tea/)
+})
+
+test('a failed reconnection is tried again with nothing lost, then the call ends with the reason', async () => {
+  const { controller, call, lines, frames, answer } = callOn()
+  controller.pause(call)
+  frames(30, 0.08)
+  await settle()
+  lines.at(-1).close()
+  assert.equal(controller.state.phase, 'waking')
+  await new Promise(resolve => setTimeout(resolve, 600))
+  answer()
+  frames(40, 0.002)
+  assert.equal(numbers(lines.at(-1)).length, 70)
+
+  const other = callOn()
+  other.host.token = new Error('no network')
+  other.controller.pause(other.call)
+  void other.controller.resume()
+  await new Promise(resolve => setTimeout(resolve, 1700))
+  assert.equal(other.asked.filter(({ method }) => method === 'token').length, 3)
+  assert.equal(other.controller.active, false)
+  assert.equal(other.controller.state.problem.message, 'no network')
+})
+
+test('the cost counts only the time a line was open, over all lines', async () => {
+  const { controller, call, answer, lines } = callOn()
+  call.startedAt = Date.now() - 600000
+  call.connectedAt = Date.now() - 30000
+  call.usage = 31
+  controller.pause(call)
+  controller.tick(call)
+  assert.equal(Math.round(controller.state.seconds), 600)
+  assert.equal(controller.state.billed, 31)
+  controller.resume(); await settle(); answer()
+  lines.at(-1).say({ type: 'session.usage.updated', usage: { seconds: 4 } })
+  controller.tick(call)
+  assert.equal(controller.state.billed, 35)
+})
+
+test('hanging up while paused or reconnecting ends the call, and the late line is not used', async () => {
+  const { controller, call, lines } = callOn()
+  controller.pause(call)
+  controller.end()
+  assert.equal(controller.active, false)
+  const other = callOn()
+  other.controller.pause(other.call)
+  other.controller.resume()
+  other.controller.end()
+  await settle()
+  assert.equal(other.controller.active, false)
+  assert.equal(other.lines.length, 1, 'no new line was opened')
+  assert.equal(lines.length, 1)
+})
+
+test('the second transcription closes too, and hears the words from before the line', async () => {
+  const { controller, call, frames, lines, Hearing } = callOn()
+  const heard = []
+  let grants = 0
+  call.hearing = new Hearing(async () => { grants++; return { url: 'ws://ears', token: 't', start: { type: 'start' } } }, text => heard.push(text))
+  await call.hearing.open()
+  const ears = () => lines.filter(line => line.url === 'ws://ears')
+  ears()[0].open()
+  ears()[0].say({ type: 'transcript-partial', id: 'a', text: 'half a word' })
+  controller.pause(call)
+  assert.equal(ears()[0].readyState, 3)
+  assert.deepEqual(heard, ['half a word'])
+  frames(50, 0.002)
+  await new Promise(resolve => setTimeout(resolve, 700))
+  assert.equal(grants, 1, 'a pause is not a failure to retry')
+  assert.equal(call.hearing.waiting.length, 0)
+  controller.onFrame = CallFrames(controller, call)
+  for (let i = 0; i < 30; i++) controller.onFrame(480)
+  await settle()
+  assert.equal(grants, 2)
+  ears()[1].open()
+  assert.ok(ears()[1].sent.length >= 4, 'the first words are sent')
+  assert.equal(ears()[1].sent[0].type, 'start')
+  call.hearing.close()
+})
+
+/** Full-size loud frames, as the microphone gives them. */
+function CallFrames(controller, call) {
+  const real = Object.getPrototypeOf(controller).onFrame
+  return samples => real.call(controller, call, new Int16Array(samples).fill(3000).buffer, 0.09)
+}

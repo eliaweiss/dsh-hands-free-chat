@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Silence no longer costs anything. After 20 seconds with nobody speaking the voice connection closes and the
+  call bar says "Paused". Start talking and it connects again; what you say meanwhile is kept and sent.
+- It also reconnects by itself when the chat or a subagent finishes or needs you, or a lookup or timer is due.
+- Steady noise and short knocks do not wake it. After a false alarm it takes a louder sound. **Resume** always works.
+- The cost in the call bar counts only connected time.
+- A call with nothing running now ends after a quiet hour instead of 10 minutes.
+
 ## 0.5.0
 
 - During a call the chat shows no question cards. It writes the question and its options in the chat, the

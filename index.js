@@ -396,6 +396,13 @@ export function apply(ctx) {
       return { version: VERSION, cursor, running: feed.fold.running, messages: recentMessages(events), tasks: feeds.board(feed) }
     },
 
+    /** Where the chat stands now, for a voice that joins again after a pause. Changes nothing. */
+    async recall(body) {
+      const sessionId = requireSession(body)
+      const feed = feeds.open(sessionId)
+      return { running: feed.fold.running, messages: recentMessages(await chatLog(sessionId)), tasks: feeds.board(feed) }
+    },
+
     /**
      * Act on what the user just said. Answers with what was done, and with the
      * text and the stop that are the chat's own, which the page delivers.

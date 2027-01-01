@@ -24,7 +24,7 @@ const plugin = loadClient({
     return { status: 200, json: async () => ({ ok: true, value: host[method] }) }
   },
 })
-const { CallController, Transcript, Downsampler, Hearing, estimateTokens, splitForAppend, speakable, isStop, toBase64, fromBase64 } = plugin.internals
+const { CallController, lineState, Transcript, Downsampler, Hearing, estimateTokens, splitForAppend, speakable, isStop, toBase64, fromBase64 } = plugin.internals
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 test('each of the user\'s words reaches the chat once', () => {
@@ -73,7 +73,7 @@ function callOn(session, running = false) {
   const controller = new CallController(() => session)
   const call = {
     sessionId: 's1', transcript: new Transcript(), started: true, live: true, delegations: [], taskDelegations: new Map(), progress: [], progressAt: 0, abort: new AbortController(),
-    recorded: [], spoke: false, lastFrame: 0, lastTalk: 0, heard: '', lastInput: 0, lastOutput: 0, timers: [], socket: { readyState: 1, send: data => sent.push(JSON.parse(data)) },
+    recorded: [], spoke: false, lastFrame: 0, lastTalk: 0, heard: '', lastInput: 0, lastOutput: 0, timers: [], ...lineState(), connectedAt: Date.now(), socket: { readyState: 1, send: data => sent.push(JSON.parse(data)) },
   }
   controller.call = call
   controller.set({ phase: 'listening', sessionId: 's1', running })
