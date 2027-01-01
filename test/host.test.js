@@ -4,7 +4,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { Feeds, VERSION, apply, recordPath, refusal } from '../index.js'
+import { Feeds, VERSION, apply, callLogPath, recordPath, refusal } from '../index.js'
 import { ASK_ALOUD, SessionFold, describeTool, endsRunning, recentMessages } from '../session-feed.js'
 
 const assistant = text => ({ type: 'assistant/message', data: { message: { content: [{ type: 'reasoning', text: 'hidden' }, { type: 'text', text }] } } })
@@ -164,6 +164,8 @@ test('orders reach the right place: chat by default, subagent, lookup, stop', as
   assert.equal(toChat.chat, 'Make it blue')
   assert.deepEqual([toChat.done, log.length], [[], 0])
   await new Promise(resolve => setTimeout(resolve, 50))
+  await call('log', { lines: [{ event: 'paused' }, { event: 'wake', why: 'speech' }] })
+  assert.deepEqual((await readFile(callLogPath(), 'utf8')).trim().split('\n').map(line => JSON.parse(line)), [{ event: 'paused', sessionId: 's' }, { event: 'wake', why: 'speech', sessionId: 's' }])
   const kept = JSON.parse(await readFile(recordPath(), 'utf8'))
   assert.deepEqual([kept.voiceHeard, kept.actions[0].text], ['raw words', 'Make it blue'])
 

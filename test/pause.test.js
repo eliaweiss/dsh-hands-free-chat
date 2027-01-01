@@ -14,6 +14,7 @@ function callOn({ running = false, hearing = false } = {}) {
   const host = { token: { url: 'ws://voice', token: 't', model: 'm' }, recall: { running, messages: [{ role: 'user', text: 'typed earlier' }], tasks: [] } }
   const asked = []
   const lines = []
+  const logged = []
   class Line extends EventTarget {
     constructor(url) { super(); Object.assign(this, { url, readyState: 0, sent: [] }); lines.push(this) }
     send(data) { this.sent.push(typeof data === 'string' ? JSON.parse(data) : data) }
@@ -28,7 +29,8 @@ function callOn({ running = false, hearing = false } = {}) {
     console: { info() {}, warn() {} },
     fetch: async (url, { body }) => {
       const method = url.split('/').pop()
-      asked.push({ method, body: JSON.parse(body) })
+      if (method === 'log') logged.push(...JSON.parse(body).lines)
+      else asked.push({ method, body: JSON.parse(body) })
       const value = host[method]
       return { status: 200, json: async () => (value instanceof Error ? { ok: false, error: { code: 'x', message: value.message } } : { ok: true, value }) }
     },
@@ -50,7 +52,7 @@ function callOn({ running = false, hearing = false } = {}) {
   const quiet = (ms) => { call.lastVoice = Date.now() - ms }
   /** The newest line answers. */
   const answer = () => { lines.at(-1).open(); lines.at(-1).say({ type: 'session.started' }) }
-  return { controller, call, first, lines, host, asked, frames, quiet, answer, Hearing }
+  return { controller, call, first, logged, toBase64: plugin.internals.toBase64, lines, host, asked, frames, quiet, answer, Hearing }
 }
 const numbers = line => line.sent.filter(event => event.type === 'session.input_audio.append')
   .map(event => new Int16Array(Uint8Array.from(atob(event.audio), c => c.charCodeAt(0)).buffer)[0])
@@ -64,6 +66,8 @@ test('after 20 quiet seconds the line closes, the call stays, and nothing more i
   controller.tick(call)
   assert.equal(controller.state.phase, 'paused')
   assert.equal(first.sent.at(-1).type, 'session.close')
+  assert.equal(first.readyState, 1, 'waits for the service to confirm')
+  first.say({ type: 'session.closed', usage: { seconds: 20 } })
   assert.equal(first.readyState, 3)
   const sent = first.sent.length
   frames(200, 0.002)
@@ -85,10 +89,10 @@ test('work in the background does not hold the line; its result reopens it', asy
 })
 
 test('the 20 seconds start when the voice has finished, also after a doubtful sound', () => {
-  const { controller, call, quiet, frames } = callOn()
+  const { controller, call, quiet, frames, toBase64 } = callOn()
   call.waking = 'speech'
   quiet(60000)
-  controller.onEvent(call, { type: 'session.output_audio.delta', delta: '' })
+  controller.onEvent(call, { type: 'session.output_audio.delta', delta: toBase64(new Int16Array(480).fill(3000).buffer) })
   call.audio.queued = 3
   quiet(60000); frames(1, 0.001) // still to be heard
   call.audio.queued = 0
@@ -181,6 +185,47 @@ test('pausing is on unless turned off; off, the line stays open and hangs up aft
   const on = callOn()
   on.call.lastTalk = Date.now() - 11 * 60000; on.controller.tick(on.call)
   assert.notEqual(on.controller.state.phase, 'ending')
+})
+
+test('a voice that streams silence, and words without a word, do not keep the line open', () => {
+  const { controller, call, quiet, toBase64 } = callOn()
+  const played = []
+  call.audio.play = (_samples, audible) => { played.push(audible) }
+  quiet(20500)
+  controller.onEvent(call, { type: 'session.output_audio.delta', delta: toBase64(new Int16Array(480).fill(3).buffer) })
+  controller.onEvent(call, { type: 'session.input_transcript.delta', delta: ' ' })
+  assert.deepEqual(played, [false])
+  controller.tick(call)
+  assert.equal(controller.state.phase, 'paused')
+})
+
+test('the bar counts down to the pause, and says what holds it up', () => {
+  const { controller, call, quiet } = callOn()
+  quiet(3000); controller.tick(call)
+  assert.equal(controller.state.pauseIn, undefined)
+  quiet(12500); controller.tick(call)
+  assert.equal(controller.state.pauseIn, 8)
+  call.handling = 1; quiet(30000); controller.tick(call)
+  assert.deepEqual([controller.state.pauseIn, controller.state.held], [undefined, 'request'])
+  call.handling = 0; controller.tick(call)
+  assert.deepEqual([controller.state.phase, controller.state.held], ['paused', undefined])
+})
+
+test('the log tells the whole story of a call', async () => {
+  const { controller, call, quiet, frames, answer, logged, lines, toBase64 } = callOn()
+  controller.onEvent(call, { type: 'session.input_transcript.delta', delta: 'Run the tests' })
+  quiet(5000); controller.tick(call)
+  quiet(20500); controller.tick(call)
+  frames(30, 0.08); await settle(); answer()
+  lines.at(-1).say({ type: 'session.output_audio.delta', delta: toBase64(new Int16Array(480).fill(3000).buffer) })
+  controller.fail(call, new Error('gone'))
+  await settle()
+  assert.deepEqual(logged.map(line => line.event), ['said', 'status', 'paused', 'wake', 'line-open', 'first-reply', 'end'])
+  assert.equal(logged[0].text, 'Run the tests')
+  assert.equal(logged[1].received.userWords, 1)
+  assert.deepEqual([logged[2].quietSeconds >= 20, logged[3].why, logged[6].problem], [true, 'speech', 'gone'])
+  assert.ok(logged[5].milliseconds >= 0)
+  assert.ok(logged.every(line => line.call === call.id && line.time))
 })
 
 test('muted, nothing wakes it', () => {

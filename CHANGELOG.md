@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1
+
+- Fixed: the call never paused if the voice streams silence between replies, because that counted as speaking.
+- A pause is easy to see: the call bar counts down to it, then shows a large "Paused" with a coloured border and
+  says that nothing is charged. The call button shows the pause sign. If something holds a pause up, the bar says what.
+- Every call is logged step by step in `~/.dsh/logs/hands-free-calls.jsonl`: what was said, pauses, what woke it,
+  how long the first reply took, and every 5 seconds how the call stands.
+- The plugin waits for the service to confirm that a connection is closed.
+- Options shows the version.
+
 ## 0.6.0
 
 - Long silences no longer cost anything. 20 seconds after the voice has finished its reply, if nobody speaks, the

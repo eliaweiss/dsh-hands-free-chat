@@ -213,13 +213,15 @@ export class Feeds {
 /** Where each order is kept beside what it was made from, to look into misunderstandings. Stays on this computer. */
 export const recordPath = () => join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'logs', 'hands-free-chat.jsonl')
 
-async function record(entry) {
+/** What happened in each call, step by step: said, paused, woken and why. Stays on this computer. */
+export const callLogPath = () => join(dirname(recordPath()), 'hands-free-calls.jsonl')
+
+async function record(entries, path = recordPath()) {
   try {
-    const path = recordPath()
     await mkdir(dirname(path), { recursive: true })
     const size = await stat(path).then(file => file.size, () => 0)
-    if (size > 1_000_000) await rename(path, `${path}.old`)
-    await appendFile(path, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
+    if (size > 5_000_000) await rename(path, `${path}.old`)
+    await appendFile(path, entries.map(entry => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 })
   } catch { /* a call never depends on it */ }
 }
 
@@ -396,6 +398,14 @@ export function apply(ctx) {
       return { version: VERSION, cursor, running: feed.fold.running, messages: recentMessages(events), tasks: feeds.board(feed) }
     },
 
+    /** Lines of the call log, from the page. */
+    async log(body) {
+      const sessionId = requireSession(body)
+      if (!Array.isArray(body.lines)) throw new ApiError('bad-request', 'lines are missing')
+      await record(body.lines.slice(0, 500).map(line => ({ ...line, sessionId })), callLogPath())
+      return {}
+    },
+
     /** Where the chat stands now, for a voice that joins again after a pause. Changes nothing. */
     async recall(body) {
       const sessionId = requireSession(body)
@@ -442,7 +452,7 @@ export function apply(ctx) {
         return { done: [], stopChat: false, failed: String(error.message || error).slice(0, 200) }
       }
       // The chat shows only the order, so what it was made from is kept here.
-      void record({ time: new Date().toISOString(), sessionId, voiceHeard: words, secondHeard: second, ask, actions })
+      void record([{ time: new Date().toISOString(), sessionId, voiceHeard: words, secondHeard: second, ask, actions }])
       if (ask !== '') return { done: [], stopChat: false, ask }
       const done = []
       const chat = []

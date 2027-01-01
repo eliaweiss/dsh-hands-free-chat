@@ -20,7 +20,7 @@ const plugin = loadClient({
   WebSocket: Line,
   fetch: async (url, { body }) => {
     const method = url.split('/').pop()
-    asked.push({ method, body: JSON.parse(body) })
+    if (method !== 'log') asked.push({ method, body: JSON.parse(body) })
     return { status: 200, json: async () => ({ ok: true, value: host[method] }) }
   },
 })

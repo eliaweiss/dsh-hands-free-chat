@@ -83,7 +83,8 @@ to do. It answers with orders: message the chat or a subagent, start or stop one
 timer. It can also answer with a question for you, and then nothing is sent. If that model fails twice, nothing is sent and
 the voice tells you. What both
 transcribers heard, and the order made from it, is kept only on your computer, in
-`~/.dsh/logs/hands-free-chat.jsonl`, to look into misunderstandings.
+`~/.dsh/logs/hands-free-chat.jsonl`, to look into misunderstandings. Each call is also logged step by step in
+`~/.dsh/logs/hands-free-calls.jsonl`, with what was said, pauses and what woke it. It stays on your computer too.
 
 Subagents are ordinary DSH subagents of the chat, so the chat is told their results and writes them up.
 Results return to the voice as `session.commentary.append` (spoken) and progress as
