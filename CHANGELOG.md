@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- The call pauses after 10 quiet seconds instead of 20.
+- A shorter wait after a pause: a token is kept ready, the new connection gets the conversation at its start, and
+  silence recorded while it connects is not sent. The call log shows how long each step took.
+
 ## 0.6.1
 
 - Fixed: the call never paused if the voice streams silence between replies, because that counted as speaking.

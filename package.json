@@ -1,6 +1,6 @@
 {
   "name": "dsh-hands-free-chat",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "description": "Talk with a DeepSeek Harness chat while it works: a full-duplex voice call (GPT-Live through Vercel AI Gateway) that passes your requests to the chat or to subagents and tells you how they went.",
   "license": "MIT",

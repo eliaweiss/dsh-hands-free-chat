@@ -253,9 +253,9 @@ export function apply(ctx) {
     if (response.status === 401 || response.status === 403) throw new ApiError('key-refused', 'Vercel AI Gateway refused the key', 502)
     if (response.status === 402) throw new ApiError('no-credit', 'The Vercel account is out of AI Gateway credit', 502)
     if (!response.ok) throw new ApiError('gateway-error', `Vercel AI Gateway answered ${response.status}`, 502)
-    const { token } = await response.json()
+    const { token, expiresAt } = await response.json()
     if (typeof token !== 'string') throw new ApiError('gateway-error', 'Vercel AI Gateway sent no token', 502)
-    return token
+    return { token, expiresAt }
   }
 
   const chatLog = async (sessionId) => {
@@ -358,14 +358,14 @@ export function apply(ctx) {
 
     /** What the page needs to open one GPT-Live connection. */
     async token() {
-      return { token: await clientToken(MODEL, 'live'), model: MODEL, url: `${gateway.replace(/^http/, 'ws')}/v1/live/sessions` }
+      return { ...await clientToken(MODEL, 'live'), model: MODEL, url: `${gateway.replace(/^http/, 'ws')}/v1/live/sessions` }
     },
 
     /** What the page needs to open one transcription connection, tuned to the words of this chat. */
     async hearing(body) {
       const sessionId = requireSession(body)
       const extra = (Array.isArray(body.words) ? body.words : []).map(word => String(word).trim().slice(0, 60)).filter(Boolean).slice(0, 200)
-      const [token, events] = await Promise.all([clientToken(HEARING_MODEL, 'transcription'), chatLog(sessionId)])
+      const [{ token }, events] = await Promise.all([clientToken(HEARING_MODEL, 'transcription'), chatLog(sessionId)])
       const feed = feeds.open(sessionId)
       const customVocabulary = vocabularyFrom([
         ...recentMessages(events, { count: 60, perMessage: 3000 }).map(message => message.text), ...feed.tasks.map(task => task.title),

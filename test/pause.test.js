@@ -57,12 +57,12 @@ function callOn({ running = false, hearing = false } = {}) {
 const numbers = line => line.sent.filter(event => event.type === 'session.input_audio.append')
   .map(event => new Int16Array(Uint8Array.from(atob(event.audio), c => c.charCodeAt(0)).buffer)[0])
 
-test('after 20 quiet seconds the line closes, the call stays, and nothing more is sent', () => {
+test('after 10 quiet seconds the line closes, the call stays, and nothing more is sent', () => {
   const { controller, call, first, quiet, frames } = callOn()
-  quiet(19000)
+  quiet(9000)
   controller.tick(call)
   assert.equal(controller.state.phase, 'listening')
-  quiet(20500)
+  quiet(10500)
   controller.tick(call)
   assert.equal(controller.state.phase, 'paused')
   assert.equal(first.sent.at(-1).type, 'session.close')
@@ -73,22 +73,22 @@ test('after 20 quiet seconds the line closes, the call stays, and nothing more i
   frames(200, 0.002)
   assert.equal(first.sent.length, sent)
   assert.equal(controller.active, true)
-  assert.ok(call.recorded.length <= 40)
+  assert.ok(call.recorded.length <= 30)
 })
 
 test('work in the background does not hold the line; its result reopens it', async () => {
   const { controller, call, quiet, lines, answer } = callOn({ running: true })
   controller.set({ tasks: [{ id: 't1', title: 'Docs', state: 'running' }] })
-  quiet(20500); controller.tick(call)
+  quiet(10500); controller.tick(call)
   assert.equal(controller.state.phase, 'paused')
   controller.onUpdate(call, { kind: 'finished', task: 't1', title: 'Docs', outcome: 'completed', text: 'Written.' })
   await settle(); answer()
   assert.match(lines.at(-1).texts('commentary')[0], /"Docs" finished.*Written/)
-  quiet(19000); controller.tick(call)
+  quiet(9000); controller.tick(call)
   assert.equal(controller.state.phase, 'listening', 'the time starts again')
 })
 
-test('the 20 seconds start when the voice has finished, also after a doubtful sound', () => {
+test('the 10 seconds start when the voice has finished, also after a doubtful sound', () => {
   const { controller, call, quiet, frames, toBase64 } = callOn()
   call.waking = 'speech'
   quiet(60000)
@@ -100,7 +100,7 @@ test('the 20 seconds start when the voice has finished, also after a doubtful so
   assert.notEqual(controller.state.phase, 'paused')
   quiet(9000); controller.tick(call)
   assert.notEqual(controller.state.phase, 'paused')
-  quiet(20500); controller.tick(call)
+  quiet(10500); controller.tick(call)
   assert.equal(controller.state.phase, 'paused')
 })
 
@@ -110,9 +110,9 @@ test('it does not close while the voice speaks, a request is prepared, or sound 
   call.audio.queued = 1; stays('speaking'); call.audio.queued = 0
   call.handling = 1; stays('preparing'); call.handling = 0
   call.recorded.push(new ArrayBuffer(2)); stays('unsent'); call.recorded = []
-  quiet(21000); call.lastLoud = Date.now(); controller.tick(call)
+  quiet(11000); call.lastLoud = Date.now(); controller.tick(call)
   assert.equal(controller.state.phase, 'listening', 'someone may have just begun')
-  quiet(26000); controller.tick(call)
+  quiet(16000); controller.tick(call)
   assert.equal(controller.state.phase, 'paused', 'lasting noise does not hold it open')
 })
 
@@ -132,9 +132,11 @@ test('speech reopens it, and every word from the first sound on is sent in order
   const order = numbers(lines.at(-1))
   assert.ok(order[0] <= 90, `starts at ${order[0]}, before the first sound`)
   assert.deepEqual(order, Array.from({ length: 230 - order[0] + 1 }, (_, i) => i + order[0]))
-  const known = lines.at(-1).texts('thinking').join('\n')
-  assert.match(known, /User: typed earlier/)
-  assert.match(known, /User: Shall we use blue/)
+  const { input } = lines.at(-1).sent[0].session
+  assert.deepEqual(input.map(item => item.role), ['user', 'user', 'developer'])
+  const known = input.map(item => item.content[0].text).join('\n')
+  assert.match(known, /in the chat\) typed earlier\nShall we use blue/)
+  assert.equal(lines.at(-1).texts('thinking').length, 0, 'told once')
   assert.match(known, /Do not greet/)
   assert.equal(call.audio.blips, 0, 'no beep over the user')
   call.transcript.add('user', 'And bigger')
@@ -149,7 +151,7 @@ test('a click, a cough-length knock and a steady fan leave it closed', () => {
   call.floor = 0.02 // learnt while the line was open
   frames(500, 0.03)
   assert.equal(controller.state.phase, 'paused')
-  assert.equal(asked.length, 0)
+  assert.ok(!asked.some(({ method }) => method === 'recall'))
 })
 
 test('a false alarm closes again sooner and makes it harder to wake; words make it normal again', async () => {
@@ -191,7 +193,7 @@ test('a voice that streams silence, and words without a word, do not keep the li
   const { controller, call, quiet, toBase64 } = callOn()
   const played = []
   call.audio.play = (_samples, audible) => { played.push(audible) }
-  quiet(20500)
+  quiet(10500)
   controller.onEvent(call, { type: 'session.output_audio.delta', delta: toBase64(new Int16Array(480).fill(3).buffer) })
   controller.onEvent(call, { type: 'session.input_transcript.delta', delta: ' ' })
   assert.deepEqual(played, [false])
@@ -203,8 +205,8 @@ test('the bar counts down to the pause, and says what holds it up', () => {
   const { controller, call, quiet } = callOn()
   quiet(3000); controller.tick(call)
   assert.equal(controller.state.pauseIn, undefined)
-  quiet(12500); controller.tick(call)
-  assert.equal(controller.state.pauseIn, 8)
+  quiet(6500); controller.tick(call)
+  assert.equal(controller.state.pauseIn, 4)
   call.handling = 1; quiet(30000); controller.tick(call)
   assert.deepEqual([controller.state.pauseIn, controller.state.held], [undefined, 'request'])
   call.handling = 0; controller.tick(call)
@@ -215,7 +217,7 @@ test('the log tells the whole story of a call', async () => {
   const { controller, call, quiet, frames, answer, logged, lines, toBase64 } = callOn()
   controller.onEvent(call, { type: 'session.input_transcript.delta', delta: 'Run the tests' })
   quiet(5000); controller.tick(call)
-  quiet(20500); controller.tick(call)
+  quiet(10500); controller.tick(call)
   frames(30, 0.08); await settle(); answer()
   lines.at(-1).say({ type: 'session.output_audio.delta', delta: toBase64(new Int16Array(480).fill(3000).buffer) })
   controller.fail(call, new Error('gone'))
@@ -223,9 +225,54 @@ test('the log tells the whole story of a call', async () => {
   assert.deepEqual(logged.map(line => line.event), ['said', 'status', 'paused', 'wake', 'line-open', 'first-reply', 'end'])
   assert.equal(logged[0].text, 'Run the tests')
   assert.equal(logged[1].received.userWords, 1)
-  assert.deepEqual([logged[2].quietSeconds >= 20, logged[3].why, logged[6].problem], [true, 'speech', 'gone'])
+  assert.deepEqual([logged[2].quietSeconds >= 10, logged[3].why, logged[6].problem], [true, 'speech', 'gone'])
   assert.ok(logged[5].milliseconds >= 0)
   assert.ok(logged.every(line => line.call === call.id && line.time))
+})
+
+test('a token is ready before anyone speaks, is used once, and is replaced before it expires', async () => {
+  const { controller, call, asked, host, lines, answer } = callOn()
+  const tokens = () => asked.filter(({ method }) => method === 'token').length
+  host.token = { url: 'ws://voice', token: 'a', expiresAt: Date.now() / 1000 + 60 }
+  controller.pause(call); await settle()
+  assert.equal(tokens(), 1)
+  call.preparedAt = 0; controller.tick(call); await settle()
+  assert.equal(tokens(), 1, 'still good')
+  call.ready.until = Date.now() + 9000; call.preparedAt = 0; controller.tick(call); await settle()
+  assert.equal(tokens(), 2)
+  controller.resume(); await settle(); answer()
+  assert.equal(tokens(), 2, 'waking did not wait for one')
+  assert.equal(call.ready, undefined)
+  controller.pause(call); call.preparedAt = 0; call.pausedAt = Date.now() - 11 * 60000
+  await settle(); call.ready = undefined; controller.tick(call); await settle()
+  assert.ok(tokens() <= 3, 'not for ever')
+  assert.ok(lines.length >= 2)
+})
+
+test('silence recorded while the line opens is cut short, speech is not', async () => {
+  const { controller, call, frames, answer, lines } = callOn()
+  controller.pause(call)
+  frames(25, 0.08); await settle() // speech
+  frames(100, 0.001); frames(20, 0.08); frames(100, 0.001)
+  answer(); frames(60, 0.001)
+  const sent = numbers(lines.at(-1))
+  const first = sent[0]
+  assert.ok(sent.includes(25) && sent.includes(126) && sent.includes(145), 'all speech')
+  assert.ok(sent.filter(n => n > 25 && n < 126).length <= 15)
+  assert.ok(sent.filter(n => n > 145 && n <= 245).length <= 15)
+  assert.deepEqual(sent, [...sent].sort((a, b) => a - b))
+  assert.equal(first, 1)
+})
+
+test('the history fits the service, and the oldest is left out first', () => {
+  const { seedFor } = loadClient().internals
+  const turns = Array.from({ length: 80 }, (_, i) => ({ who: i % 2 ? 'voice' : 'user', text: `turn ${i} ${'שלום '.repeat(60)}` }))
+  const seed = seedFor({ messages: [{ role: 'assistant', text: 'old' }], running: true, tasks: [{ title: 'Docs', state: 'running' }] }, turns)
+  assert.ok(seed.length <= 128)
+  assert.match(seed.at(-2).content[0].text, /^turn 79/)
+  assert.match(seed.at(-1).content[0].text, /chat is working.*Docs/)
+  assert.ok(!seed.some(item => /old$/.test(item.content[0].text)))
+  assert.ok(seed.every(item => item.content.length === 1 && (item.role === 'assistant') === (item.content[0].type === 'output_text')))
 })
 
 test('muted, nothing wakes it', () => {
@@ -274,13 +321,15 @@ test('a failed reconnection is tried again with nothing lost, then the call ends
   answer()
   frames(40, 0.002)
   assert.equal(numbers(lines.at(-1)).length, 70)
+  assert.equal(lines.at(-1).sent[0].session.input, undefined, 'the second try tells it afterwards')
+  assert.match(lines.at(-1).texts('thinking').join(), /typed earlier/)
 
   const other = callOn()
   other.host.token = new Error('no network')
   other.controller.pause(other.call)
   void other.controller.resume()
   await new Promise(resolve => setTimeout(resolve, 1700))
-  assert.equal(other.asked.filter(({ method }) => method === 'token').length, 3)
+  assert.equal(other.asked.filter(({ method }) => method === 'token').length, 4, 'one ahead and three tries')
   assert.equal(other.controller.active, false)
   assert.equal(other.controller.state.problem.message, 'no network')
 })
